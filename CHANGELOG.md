@@ -1,4 +1,10 @@
 # Changelog
+
+## 1.2.0 - 2026-12-07
+- New: Account::reconnect for updating an existing Connect origin.
+- New: support for billing_address_collection, phone_number_collection, shipping_address_collection and customer_update inside CheckoutSession object
+- New: StripeClient::acceptChallenge() answers the middleware's origin challenge
+
 ## 1.1.0 - 2026-08-05
 - New: Checkout Session, Subscription, and Billing Portal Session models.
 - Fix: verify account contract
