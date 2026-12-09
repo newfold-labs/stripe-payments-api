@@ -175,6 +175,59 @@ final class CheckoutAndSubscriptionModelTest extends TestCaseBase
         $this->assertSame(['subscription'], $this->lastRequest()['options']['query']['expand']);
     }
 
+    public function testCreateCheckoutSessionSendsCustomerEmail(): void
+    {
+        $this->makeClient(static function () {
+            return ['status' => 200, 'headers' => [], 'body' => json_encode([
+                'id' => 'cs_test_123',
+                'customer_email' => 'jane@example.com',
+                'expires_at' => 1893456000,
+            ])];
+        });
+
+        $session = CheckoutSession::create([
+            'mode' => 'payment',
+            'line_items' => [['price' => 'price_123', 'quantity' => 1]],
+            'success_url' => 'https://example.com/success',
+            'cancel_url' => 'https://example.com/cancel',
+            'customer_email' => 'jane@example.com',
+        ]);
+
+        $this->assertSame('jane@example.com', $this->lastRequest()['options']['json']['customer_email']);
+        $this->assertSame('jane@example.com', $session->customer_email);
+        $this->assertSame(1893456000, $session->expires_at);
+    }
+
+    public function testCheckoutSessionRejectsInvalidCustomerEmail(): void
+    {
+        $this->makeClient();
+        $this->expectException(ValidationException::class);
+
+        CheckoutSession::create([
+            'mode' => 'payment',
+            'line_items' => [['price' => 'price_123', 'quantity' => 1]],
+            'success_url' => 'https://example.com/success',
+            'cancel_url' => 'https://example.com/cancel',
+            'customer_email' => 'not-an-email',
+        ]);
+    }
+
+    public function testReadCheckoutSessionReturnsExpiresAt(): void
+    {
+        $this->makeClient(static function () {
+            return ['status' => 200, 'headers' => [], 'body' => json_encode([
+                'id' => 'cs_test_123',
+                'customer_email' => 'jane@example.com',
+                'expires_at' => 1893456000,
+            ])];
+        });
+
+        $session = CheckoutSession::read('cs_test_123');
+
+        $this->assertSame('jane@example.com', $session->customer_email);
+        $this->assertSame(1893456000, $session->expires_at);
+    }
+
     public function testReadSubscriptionWithExpansion(): void
     {
         $this->makeClient(static function () {
