@@ -29,6 +29,8 @@ use Bluehost\StripePaymentsAPI\Traits\ObjectReadTrait;
  * @property string|null             $payment_status
  * @property string|null             $url
  * @property string|array|null       $subscription
+ * @property string|null             $customer_email
+ * @property int|null                $expires_at                 Read-only, returned by Stripe (not settable on create)
  */
 class CheckoutSession extends ModelAbstract
 {
@@ -149,6 +151,13 @@ class CheckoutSession extends ModelAbstract
                         'default' => null,
                         'options' => ['auto' => 'auto', 'never' => 'never'],
                     ],
+                ],
+                'customer_email' => [
+                    'label' => 'Customer email',
+                    'type' => 'text',
+                    'required' => false,
+                    'default' => null,
+                    'validation' => 'email',
                 ],
             ];
         }
