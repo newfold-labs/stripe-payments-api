@@ -13,12 +13,13 @@ trait ObjectCreateTrait
 {
     /**
      * @param array<string, mixed> $data
+     * @param array<string, mixed> $args Request options, including idempotency_key.
      *
      * @return static
      */
-    public static function create(array $data)
+    public static function create(array $data, array $args = [])
     {
-        $response = StripeClient::call('POST', self::get_endpoint(), self::get_data($data));
+        $response = StripeClient::call('POST', self::get_endpoint(), self::get_data($data), $args);
 
         return self::get(is_array($response) ? $response : []);
     }
