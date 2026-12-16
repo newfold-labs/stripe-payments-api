@@ -96,6 +96,22 @@ $session = CheckoutSession::read('cs_test_123', ['subscription']);
 $subscription = Subscription::read('sub_123', ['items.data.price']);
 ```
 
+## Brand check
+
+Before its first request, a client checks that the configured `brand` is registered on the middleware. It calls `GET brands` on `Config::DEFAULT_PRODUCTION_URI`, whatever `baseUri` is configured, and caches the list in the store for 30 days (`StripeClient::SUPPORTED_BRANDS_TTL`). An unknown brand throws `BrandNotSupportedException`, which is caught like any other API error:
+
+```php
+use Bluehost\StripePaymentsAPI\Exceptions\BrandNotSupportedException;
+
+try {
+    $customer = Customer::create(['email' => 'jane@example.com']);
+} catch (BrandNotSupportedException $e) {
+    // $e->getBrand(), $e->getSupportedBrands(), $e->getType() === 'brand_not_supported'
+}
+```
+
+If the brands list can't be fetched, requests go through and the failure is cached for 1 hour. Call `$client->clearSupportedBrandsCache()` to force a new lookup.
+
 ## Request signatures
 
 Every outbound call sends `X-Request-Signature` (UUID v4) and stores it in the configured `SignatureStoreInterface` for 10 minutes. Supply your own store (e.g. WordPress transients) when the middleware must challenge your site asynchronously:

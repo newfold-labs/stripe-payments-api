@@ -6,6 +6,7 @@ namespace Bluehost\StripePaymentsAPI\Client;
 
 use Bluehost\StripePaymentsAPI\Config;
 use Bluehost\StripePaymentsAPI\Exceptions\ApiException;
+use Bluehost\StripePaymentsAPI\Exceptions\BrandNotSupportedException;
 use Bluehost\StripePaymentsAPI\Exceptions\ProcessorException;
 use Bluehost\StripePaymentsAPI\Http\GuzzleTransport;
 use Bluehost\StripePaymentsAPI\Http\TransportInterface;
@@ -27,22 +28,41 @@ final class StripeClient
     private const LAST_SIGNATURE_KEY = 'signature.last';
     private const ACCOUNT_TOKEN_KEY = 'account.token';
 
+    /** How long the list of supported brands is cached (30 days). */
+    public const SUPPORTED_BRANDS_TTL = 30 * 24 * 60 * 60;
+
+    /** How long a failed brands lookup is remembered, so an outage isn't retried on every request (1 hour). */
+    public const SUPPORTED_BRANDS_FAILURE_TTL = 60 * 60;
+
+    private const SUPPORTED_BRANDS_KEY = 'brands.supported';
+    private const SUPPORTED_BRANDS_ENDPOINT = 'brands';
+
     private static ?self $default = null;
 
     private Config $config;
     private TransportInterface $transport;
+    private ?TransportInterface $brandsTransport;
     private StoreInterface $store;
     private string $log = '';
     private ?\Exception $lastError = null;
+    private bool $brandChecked = false;
 
+    /**
+     * @param TransportInterface|null $brandsTransport Transport used to fetch the supported brands. It must point at
+     *                                                 {@see Config::DEFAULT_PRODUCTION_URI}; when omitted, one is
+     *                                                 built lazily for that URI (or $transport is reused when the
+     *                                                 client is already configured against production).
+     */
     public function __construct(
         Config $config,
         ?TransportInterface $transport = null,
-        ?StoreInterface $store = null
+        ?StoreInterface $store = null,
+        ?TransportInterface $brandsTransport = null
     ) {
         $this->config = $config;
         $this->store = $store ?? new InMemoryStore();
         $this->transport = $transport ?? new GuzzleTransport($config);
+        $this->brandsTransport = $brandsTransport;
         self::setDefault($this);
     }
 
@@ -171,8 +191,67 @@ final class StripeClient
         return new self(
             $this->config->withAuthToken($authToken),
             $this->transport,
-            $this->store
+            $this->store,
+            $this->brandsTransport
         );
+    }
+
+    /**
+     * Returns the brand slugs registered on the middleware.
+     *
+     * Always queried against {@see Config::DEFAULT_PRODUCTION_URI}, whatever base URI this
+     * client is configured with, and cached in the store for {@see self::SUPPORTED_BRANDS_TTL}.
+     *
+     * @return string[]|null The brand slugs, or null when the list could not be retrieved.
+     */
+    public function getSupportedBrands(): ?array
+    {
+        $cached = $this->store->get(self::SUPPORTED_BRANDS_KEY);
+        if (is_array($cached) && array_key_exists('available', $cached)) {
+            return $cached['available'] ? (array) ($cached['brands'] ?? []) : null;
+        }
+
+        $brands = $this->fetchSupportedBrands();
+
+        $this->store->set(
+            self::SUPPORTED_BRANDS_KEY,
+            ['available' => $brands !== null, 'brands' => $brands ?? []],
+            $brands !== null ? self::SUPPORTED_BRANDS_TTL : self::SUPPORTED_BRANDS_FAILURE_TTL
+        );
+
+        return $brands;
+    }
+
+    /**
+     * Whether the configured brand is registered on the middleware.
+     *
+     * Returns true when the list of brands cannot be retrieved, so a middleware
+     * outage on the brands endpoint does not block every payment call.
+     */
+    public function isBrandSupported(): bool
+    {
+        $brands = $this->getSupportedBrands();
+
+        return $brands === null || in_array($this->config->getBrand(), $brands, true);
+    }
+
+    /**
+     * @throws BrandNotSupportedException When the configured brand is not registered on the middleware.
+     */
+    public function assertBrandSupported(): void
+    {
+        if (! $this->isBrandSupported()) {
+            throw new BrandNotSupportedException($this->config->getBrand(), $this->getSupportedBrands() ?? []);
+        }
+    }
+
+    /**
+     * Drops the cached list of supported brands, forcing a fresh lookup on next use.
+     */
+    public function clearSupportedBrandsCache(): void
+    {
+        $this->store->delete(self::SUPPORTED_BRANDS_KEY);
+        $this->brandChecked = false;
     }
 
     public function formatEndpoint(string $endpoint): string
@@ -211,6 +290,7 @@ final class StripeClient
      *
      * @throws ApiException
      * @throws ProcessorException
+     * @throws BrandNotSupportedException
      */
     public function request(string $method, string $endpoint, array $payload = [], array $args = [])
     {
@@ -240,6 +320,12 @@ final class StripeClient
      */
     private function processRequest(string $method, string $endpoint, array $payload, array $args)
     {
+        // Checked once per client instance; the brands list itself is cached in the store.
+        if (! $this->brandChecked) {
+            $this->assertBrandSupported();
+            $this->brandChecked = true;
+        }
+
         $endpoint = $this->formatEndpoint($endpoint);
 
         if ($this->hasUnsolvedPlaceholders($endpoint)) {
@@ -362,6 +448,67 @@ final class StripeClient
         $this->lastError = $error;
 
         throw $error;
+    }
+
+    /**
+     * Calls `GET brands` on the production middleware.
+     *
+     * The response is a map keyed by brand slug, e.g. `{"bluehost": {"name": "Bluehost"}}`;
+     * only the keys are used.
+     * No bearer token is sent: the brands list is public, and a token issued for
+     * a staging/test middleware must never be forwarded to production.
+     *
+     * @return string[]|null Brand slugs, or null on any failure or empty answer.
+     */
+    private function fetchSupportedBrands(): ?array
+    {
+        try {
+            $response = $this->getBrandsTransport()->request('GET', self::SUPPORTED_BRANDS_ENDPOINT, [
+                'headers' => [
+                    'Accept' => 'application/json',
+                    'User-Agent' => $this->config->getUserAgent(),
+                ],
+                'timeout' => $this->config->getTimeout(),
+            ]);
+        } catch (\Exception $e) {
+            return null;
+        }
+
+        $status = (int) ($response['status'] ?? 0);
+        if ($status < 200 || $status >= 300) {
+            return null;
+        }
+
+        $body = json_decode((string) ($response['body'] ?? ''), true);
+        if (! is_array($body) || $body === []) {
+            return null;
+        }
+
+        $brands = array_values(array_filter(
+            array_map('strval', array_keys($body)),
+            static fn (string $brand) => $brand !== ''
+        ));
+
+        return $brands !== [] ? $brands : null;
+    }
+
+    private function getBrandsTransport(): TransportInterface
+    {
+        if ($this->brandsTransport === null) {
+            $this->brandsTransport = $this->config->getBaseUri() === Config::DEFAULT_PRODUCTION_URI
+                ? $this->transport
+                : new GuzzleTransport(new Config(
+                    Config::DEFAULT_PRODUCTION_URI,
+                    Config::ENVIRONMENT_LIVE,
+                    $this->config->getBrand(),
+                    null,
+                    $this->config->getUserAgent(),
+                    $this->config->getTimeout(),
+                    $this->config->shouldVerifySsl()
+                ));
+        }
+
+        return $this->brandsTransport;
     }
 
     /**
