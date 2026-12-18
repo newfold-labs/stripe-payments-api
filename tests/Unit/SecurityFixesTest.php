@@ -17,6 +17,88 @@ use Bluehost\StripePaymentsAPI\Tests\TestCaseBase;
  */
 final class SecurityFixesTest extends TestCaseBase
 {
+    /**
+     * @return array<string, mixed>
+     */
+    private static function parse(array $data, array $structure, $flags = false): array
+    {
+        $model = new class extends \Bluehost\StripePaymentsAPI\Abstracts\ModelAbstract {
+            public static function parseWith(array $data, array $structure, $flags): array
+            {
+                return static::parse_data($data, $flags, $structure);
+            }
+        };
+
+        return $model::parseWith($data, $structure, $flags);
+    }
+
+    public function testUuidValidationAcceptsValidUuid(): void
+    {
+        $structure = ['id' => ['label' => 'ID', 'type' => 'text', 'validation' => 'uuid']];
+
+        $result = self::parse(['id' => '123e4567-e89b-12d3-a456-426614174000'], $structure);
+
+        $this->assertSame('123e4567-e89b-12d3-a456-426614174000', $result['id']);
+    }
+
+    public function testUuidValidationRejectsInvalidUuid(): void
+    {
+        $structure = ['id' => ['label' => 'ID', 'type' => 'text', 'validation' => 'uuid']];
+
+        $this->expectException(ValidationException::class);
+        self::parse(['id' => 'not-a-uuid'], $structure);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function unsafeUrlProvider(): array
+    {
+        return [
+            'javascript' => ['javascript://x/%0aalert(1)'],
+            'file' => ['file:///etc/passwd'],
+            'ftp' => ['ftp://example.com/x'],
+            'data' => ['data://text/plain,hello'],
+            'not a url' => ['not a url'],
+        ];
+    }
+
+    /**
+     * @dataProvider unsafeUrlProvider
+     */
+    public function testUrlValidationRejectsNonHttpSchemes(string $url): void
+    {
+        $structure = ['success_url' => ['label' => 'Success URL', 'type' => 'text', 'validation' => 'url']];
+
+        $this->expectException(ValidationException::class);
+        self::parse(['success_url' => $url], $structure);
+    }
+
+    /**
+     * @dataProvider unsafeUrlProvider
+     */
+    public function testUrlValidationDropsUnsafeUrlInSanitizeOnlyMode(string $url): void
+    {
+        $structure = ['success_url' => ['label' => 'Success URL', 'type' => 'text', 'validation' => 'url']];
+
+        $result = self::parse(['success_url' => $url], $structure, \Bluehost\StripePaymentsAPI\Abstracts\ModelAbstract::SANITIZE_ONLY);
+
+        $this->assertArrayNotHasKey('success_url', $result);
+    }
+
+    public function testUrlValidationAcceptsHttpAndHttps(): void
+    {
+        $structure = [
+            'a' => ['label' => 'A', 'type' => 'text', 'validation' => 'url'],
+            'b' => ['label' => 'B', 'type' => 'text', 'validation' => 'url'],
+        ];
+
+        $result = self::parse(['a' => 'https://example.com/ok?x=1', 'b' => 'HTTP://example.com/'], $structure);
+
+        $this->assertSame('https://example.com/ok?x=1', $result['a']);
+        $this->assertSame('HTTP://example.com/', $result['b']);
+    }
+
     public function testTraversalIdIsRejected(): void
     {
         $this->makeClient();
