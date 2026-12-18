@@ -78,7 +78,7 @@ Constructing `StripeClient` also registers it as the process-wide default used b
 | `AuthUrl` | `:env/:brand/connect/auth-url` | `create` (GET) |
 | `AuthToken` | `:env/:brand/connect/token` | `create` |
 | `Customer` | `:env/:brand/customer` | `create`, `read`, `update`, `get_payment_methods` |
-| `Intent` | `:env/:brand/intent` | `create`, `read`, `update`, `confirm`, `capture` |
+| `Intent` | `:env/:brand/intent` | `create`, `read`, `update`, `confirm`, `capture`, `cancel` |
 | `PaymentMethod` | `:env/:brand/payment-method` | `read`, `attach`, `detach` |
 | `Transfer` | `:env/:brand/transfers` | `create`, `read`, `update` |
 | `Product` | `:env/:brand/product(s)` | `create`, `read`, `update`, `delete`/`archive`, `all` |
@@ -111,6 +111,36 @@ try {
 ```
 
 If the brands list can't be fetched, requests go through and the failure is cached for 1 hour. Call `$client->clearSupportedBrandsCache()` to force a new lookup.
+## Intent retries and confirmation
+
+Intent create/update/confirm accept request options as the last argument. `cancel($id, $options = [])`
+returns the canceled intent. Existing calls without options continue to work.
+
+```php
+$intent = Intent::create(
+    ['amount' => 1250, 'currency' => 'usd', 'automatic_payment_methods' => ['enabled' => true]],
+    ['idempotency_key' => 'cart:42:create']
+);
+
+$intent = Intent::confirm($intent->id, [
+    'payment_method' => $paymentMethodId,
+    'return_url' => 'https://shop.example.com/return',
+    'expand' => ['latest_charge'],
+], ['idempotency_key' => 'order:42:confirm:1']);
+```
+
+Reuse a key only for retries of the same operation with the same payload. New operations and new payment
+attempts need different keys. Keys use 1–255 printable ASCII characters without spaces, are sent in the
+`Idempotency-Key` header and are separate from request signatures. The middleware must support this
+header and the cancel route before these calls are used.
+
+The model retains `status`, `client_secret`, `next_action`, `last_payment_error` and `last_setup_error`.
+`latest_charge` is a charge ID or, when expanded, an array containing fields such as `billing_details`.
+`Intent::read($id, ['latest_charge'])` also supports expansion. A declined confirm still throws the usual
+`ApiException`; re-read the intent to inspect its resulting status and last payment error.
+
+`PublicKey::retrieve()` returns the platform publishable key for the configured environment/brand.
+Stripe.js direct charges also require the connected account ID in `stripeAccount`.
 
 ## Request signatures
 
