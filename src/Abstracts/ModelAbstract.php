@@ -353,7 +353,7 @@ abstract class ModelAbstract
                 return $filtered !== false ? $filtered : $value;
 
             case 'uuid':
-                if (! ©::isValid((string) $value) && ! $sanitizeOnly) {
+                if (! Uuid::isValid((string) $value) && ! $sanitizeOnly) {
                     throw new ValidationException(sprintf('Please enter a valid UUID for %s', $label));
                 }
                 return $value;
