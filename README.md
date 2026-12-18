@@ -98,7 +98,7 @@ $subscription = Subscription::read('sub_123', ['items.data.price']);
 
 ## Brand check
 
-Before its first request, a client checks that the configured `brand` is registered on the middleware. It calls `GET brands` on `Config::DEFAULT_PRODUCTION_URI`, whatever `baseUri` is configured, and caches the list in the store for 30 days (`StripeClient::SUPPORTED_BRANDS_TTL`). An unknown brand throws `BrandNotSupportedException`, which is caught like any other API error:
+Before each request, a client checks that the configured `brand` is registered on the middleware. It calls `GET brands` on `Config::DEFAULT_PRODUCTION_URI`, whatever `baseUri` is configured, and caches the list for 30 days (`StripeClient::SUPPORTED_BRANDS_TTL`); later requests read the cache, and a new lookup happens only once the entry expires. An unknown brand throws `BrandNotSupportedException`, which is caught like any other API error:
 
 ```php
 use Bluehost\StripePaymentsAPI\Exceptions\BrandNotSupportedException;
@@ -110,7 +110,14 @@ try {
 }
 ```
 
-If the brands list can't be fetched, requests go through and the failure is cached for 1 hour. Call `$client->clearSupportedBrandsCache()` to force a new lookup.
+If the brands list can't be fetched, or the answer isn't a JSON object of `{"<slug>": {...}}` entries, requests go through and the failure is cached for 1 hour (`SUPPORTED_BRANDS_FAILURE_TTL`). The lookup waits at most 3 seconds (`SUPPORTED_BRANDS_TIMEOUT`, or the configured timeout if lower). Call `$client->clearSupportedBrandsCache()` to force a new lookup.
+
+Where the list is cached:
+
+- **Store injected** (`new StripeClient($config, null, $store)`): in that store. Use a persistent store (e.g. WordPress transients) so the list survives across PHP requests; otherwise each PHP request makes one lookup.
+- **No store**: in a process-wide cache shared by every client, so one PHP request makes at most one lookup. Signatures and the account token stay per client.
+
+Transport injection: if you inject a `$transport` without a `$brandsTransport` (4th argument), the brand check is skipped, so your transport sees exactly the API requests and the library makes no network call of its own. Pass a `$brandsTransport` pointing at `Config::DEFAULT_PRODUCTION_URI` to keep the check.
 
 ## Request signatures
 

@@ -18,6 +18,13 @@ abstract class TestCaseBase extends TestCase
     /** @var array<int, array{method: string, path: string, options: array<string, mixed>}> */
     public array $brandRequests = [];
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The process-wide brands cache must not leak between tests.
+        StripeClient::clearSharedSupportedBrandsCache();
+    }
+
     public function recordRequest(string $method, string $path, array $options): void
     {
         $this->requests[] = [
