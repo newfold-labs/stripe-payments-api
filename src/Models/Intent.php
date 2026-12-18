@@ -21,6 +21,10 @@ use Bluehost\StripePaymentsAPI\Traits\ObjectUpdateTrait;
  * @property string|null $client_secret
  * @property string|null $payment_method
  * @property array|null  $metadata
+ * @property array|null  $next_action
+ * @property array|null  $last_payment_error
+ * @property array|null  $last_setup_error
+ * @property string|array|null $latest_charge
  */
 class Intent extends ModelAbstract
 {
@@ -111,9 +115,21 @@ class Intent extends ModelAbstract
                 ],
                 'latest_charge' => [
                     'label' => 'Last charge',
-                    'type' => 'text',
+                    'type' => 'hash',
                     'required' => false,
                     'default' => '',
+                ],
+                'last_setup_error' => [
+                    'label' => 'Last setup error',
+                    'type' => 'hash',
+                    'required' => false,
+                    'default' => null,
+                ],
+                'expand' => [
+                    'label' => 'Fields to expand',
+                    'type' => 'array',
+                    'required' => false,
+                    'default' => null,
                 ],
                 'mandate_data' => [
                     'label' => 'Mandate',
@@ -190,6 +206,7 @@ class Intent extends ModelAbstract
                 'receipt_email',
                 'setup_future_usage',
                 'mandate_data',
+                'expand',
             ];
             $confirm = [];
             foreach ($keys as $key) {
@@ -205,16 +222,30 @@ class Intent extends ModelAbstract
 
     /**
      * @param array<string, mixed> $data
+     * @param array<string, mixed> $args Request options, including idempotency_key.
      *
      * @return static
      */
-    public static function confirm(string $id, array $data)
+    public static function confirm(string $id, array $data, array $args = [])
     {
         $response = StripeClient::call(
             'POST',
             self::get_endpoint($id . '/confirm'),
-            self::parse_data($data, false, self::get_confirm_data_structure())
+            self::parse_data($data, false, self::get_confirm_data_structure()),
+            $args
         );
+
+        return self::get(is_array($response) ? $response : []);
+    }
+
+    /**
+     * @param array<string, mixed> $args Request options, including idempotency_key.
+     *
+     * @return static
+     */
+    public static function cancel(string $id, array $args = [])
+    {
+        $response = StripeClient::call('POST', self::get_endpoint($id . '/cancel'), [], $args);
 
         return self::get(is_array($response) ? $response : []);
     }

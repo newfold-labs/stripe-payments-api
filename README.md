@@ -78,7 +78,7 @@ Constructing `StripeClient` also registers it as the process-wide default used b
 | `AuthUrl` | `:env/:brand/connect/auth-url` | `create` (GET) |
 | `AuthToken` | `:env/:brand/connect/token` | `create` |
 | `Customer` | `:env/:brand/customer` | `create`, `read`, `update`, `get_payment_methods` |
-| `Intent` | `:env/:brand/intent` | `create`, `read`, `update`, `confirm`, `capture` |
+| `Intent` | `:env/:brand/intent` | `create`, `read`, `update`, `confirm`, `capture`, `cancel` |
 | `PaymentMethod` | `:env/:brand/payment-method` | `read`, `attach`, `detach` |
 | `Transfer` | `:env/:brand/transfers` | `create`, `read`, `update` |
 | `Product` | `:env/:brand/product(s)` | `create`, `read`, `update`, `delete`/`archive`, `all` |

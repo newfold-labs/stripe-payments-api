@@ -397,6 +397,16 @@ final class StripeClient
             $args['headers'] ?? []
         );
 
+        if (array_key_exists('idempotency_key', $args)) {
+            $key = $args['idempotency_key'];
+            if (! is_string($key) || ! preg_match('/^[!-~]{1,255}$/D', $key)) {
+                throw new \InvalidArgumentException(
+                    'idempotency_key must contain 1 to 255 printable characters without spaces.'
+                );
+            }
+            $headers['Idempotency-Key'] = $key;
+        }
+
         $signature = Uuid::uuid4()->toString();
         $headers['X-Request-Signature'] = $signature;
         $this->store->set(self::signatureKey($signature), true, self::SIGNATURE_TTL);
