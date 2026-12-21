@@ -23,6 +23,9 @@ final class StripeClient
 {
     public const SIGNATURE_TTL = 600;
 
+    /** Label of the key derivation of the origin proof; the version is part of it. */
+    public const PROOF_KEY_LABEL = 'yith-stripe-middleware/origin-proof/v1';
+
     private const SIGNATURE_KEY_PREFIX = 'signature.';
     private const LAST_SIGNATURE_KEY = 'signature.last';
     private const ACCOUNT_TOKEN_KEY = 'account.token';
@@ -104,7 +107,15 @@ final class StripeClient
 
     /**
      * Answers a challenge sent by the middleware to prove this site holds the
-     * account secret: base64( HMAC-SHA256( challenge, secret ) ).
+     * account secret:
+     *
+     *     proofKey = HMAC-SHA256( secret, PROOF_KEY_LABEL )
+     *     proof    = base64( HMAC-SHA256( proofKey, challenge ) )
+     *
+     * The proof is signed with a key derived from the account secret, never with
+     * the secret itself: the secret also signs the events the middleware relays
+     * to the site's webhook, so answering a challenge must not be able to
+     * produce a valid event signature, whatever the challenge is.
      *
      * The library keeps no account secret, so the caller supplies it.
      *
@@ -120,7 +131,9 @@ final class StripeClient
             throw new \InvalidArgumentException('The account secret must not be empty.');
         }
 
-        return base64_encode(hash_hmac('sha256', $challenge, $secret, true));
+        $proofKey = hash_hmac('sha256', self::PROOF_KEY_LABEL, $secret, true);
+
+        return base64_encode(hash_hmac('sha256', $challenge, $proofKey, true));
     }
 
     /**

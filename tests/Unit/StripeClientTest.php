@@ -124,11 +124,20 @@ final class StripeClientTest extends TestCaseBase
 
     public function testAcceptChallengeMatchesTheMiddlewareProofVector(): void
     {
-        // Same vector as the middleware's RequestVerifier.proof() computes.
+        // Same vector as the middleware's RequestVerifier.proof() computes (origin proof v1).
         $this->assertSame(
-            'Ty8wqvSle9YKtHPI6cLN/vwYZyPUcn7W8x8ENTyROJo=',
+            'spjJFgu3isSxhfmVRT2UGTNL4AzgUi1M+85t4yPlPUI=',
             $this->makeClient()->acceptChallenge('abc', 's3cret')
         );
+    }
+
+    public function testAcceptChallengeIsNeverAValidEventSignature(): void
+    {
+        $secret = 's3cret';
+        $message = time() . '.{"id":"evt_1","type":"checkout.session.completed"}';
+        $eventSignature = base64_encode(hash_hmac('sha256', $message, $secret, true));
+
+        $this->assertNotSame($eventSignature, $this->makeClient()->acceptChallenge($message, $secret));
     }
 
     public function testAcceptChallengeDependsOnTheSecret(): void
