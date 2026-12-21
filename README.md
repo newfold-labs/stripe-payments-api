@@ -98,10 +98,16 @@ $subscription = Subscription::read('sub_123', ['items.data.price']);
 
 ## Brand check
 
-Before each request, a client checks that the configured `brand` is registered on the middleware. It calls `GET brands` on `Config::DEFAULT_PRODUCTION_URI`, whatever `baseUri` is configured, and caches the list for 30 days (`StripeClient::SUPPORTED_BRANDS_TTL`); later requests read the cache, and a new lookup happens only once the entry expires. An unknown brand throws `BrandNotSupportedException`, which is caught like any other API error:
+An optional, best-effort check that the configured `brand` is registered on the middleware, so a misconfigured brand fails fast on the client instead of on every API call. It is off by default; turn it on with `checkBrand: true` and give the client a persistent store:
 
 ```php
 use Bluehost\StripePaymentsAPI\Exceptions\BrandNotSupportedException;
+
+$client = new StripeClient(
+    new Config(baseUri: $uri, environment: 'live', brand: 'bluehost', checkBrand: true),
+    null,
+    $myPersistentStore // e.g. backed by WordPress transients
+);
 
 try {
     $customer = Customer::create(['email' => 'jane@example.com']);
@@ -110,14 +116,42 @@ try {
 }
 ```
 
-If the brands list can't be fetched, or the answer isn't a JSON object of `{"<slug>": {...}}` entries, requests go through and the failure is cached for 1 hour (`SUPPORTED_BRANDS_FAILURE_TTL`). The lookup waits at most 3 seconds (`SUPPORTED_BRANDS_TIMEOUT`, or the configured timeout if lower). Call `$client->clearSupportedBrandsCache()` to force a new lookup.
+- **Which middleware:** `GET brands` goes to the same `baseUri`, through the same transport, as every other call, so staging and local middlewares are checked against their own brand sets. No bearer token is sent.
+- **Store:** required when the check is on; the constructor throws otherwise. An `InMemoryStore` is rejected too: it only lasts one PHP request, so every request would pay for a lookup.
+- **Caching:** the list is cached for 24 hours (`BrandRegistry::TTL`), one entry per `baseUri`. Every request reads the cache and a new lookup happens only once the entry expires. The lookup waits at most 3 seconds (`BrandRegistry::TIMEOUT`, or the configured timeout if lower).
+- **Best-effort:** if the list can't be fetched, or the answer isn't a JSON object of `{"<slug>": {...}}` entries, every brand is treated as supported and the failure is cached for 1 hour (`BrandRegistry::FAILURE_TTL`). That includes a middleware that answers `GET brands` with 401/403: the check then never blocks anything. The middleware stays the authoritative validator.
+- **New brands:** register a brand on the middleware **before** shipping config that uses it. A client that cached the list before the brand was added rejects it until the entry expires (up to 24 hours). `$client->getBrandRegistry()->clearCache()` forces a new lookup.
 
-Where the list is cached:
+## Intent retries and confirmation
 
-- **Store injected** (`new StripeClient($config, null, $store)`): in that store. Use a persistent store (e.g. WordPress transients) so the list survives across PHP requests; otherwise each PHP request makes one lookup.
-- **No store**: in a process-wide cache shared by every client, so one PHP request makes at most one lookup. Signatures and the account token stay per client.
+Intent create/update/confirm accept request options as the last argument. `cancel($id, $options = [])`
+returns the canceled intent. Existing calls without options continue to work.
 
-Transport injection: if you inject a `$transport` without a `$brandsTransport` (4th argument), the brand check is skipped, so your transport sees exactly the API requests and the library makes no network call of its own. Pass a `$brandsTransport` pointing at `Config::DEFAULT_PRODUCTION_URI` to keep the check.
+```php
+$intent = Intent::create(
+    ['amount' => 1250, 'currency' => 'usd', 'automatic_payment_methods' => ['enabled' => true]],
+    ['idempotency_key' => 'cart:42:create']
+);
+
+$intent = Intent::confirm($intent->id, [
+    'payment_method' => $paymentMethodId,
+    'return_url' => 'https://shop.example.com/return',
+    'expand' => ['latest_charge'],
+], ['idempotency_key' => 'order:42:confirm:1']);
+```
+
+Reuse a key only for retries of the same operation with the same payload. New operations and new payment
+attempts need different keys. Keys use 1–255 printable ASCII characters without spaces, are sent in the
+`Idempotency-Key` header and are separate from request signatures. The middleware must support this
+header and the cancel route before these calls are used.
+
+The model retains `status`, `client_secret`, `next_action`, `last_payment_error` and `last_setup_error`.
+`latest_charge` is a charge ID or, when expanded, an array containing fields such as `billing_details`.
+`Intent::read($id, ['latest_charge'])` also supports expansion. A declined confirm still throws the usual
+`ApiException`; re-read the intent to inspect its resulting status and last payment error.
+
+`PublicKey::retrieve()` returns the platform publishable key for the configured environment/brand.
+Stripe.js direct charges also require the connected account ID in `stripeAccount`.
 
 ## Request signatures
 

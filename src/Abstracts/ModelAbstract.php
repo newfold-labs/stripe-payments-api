@@ -6,7 +6,7 @@ namespace Bluehost\StripePaymentsAPI\Abstracts;
 
 use Bluehost\StripePaymentsAPI\Client\StripeClient;
 use Bluehost\StripePaymentsAPI\Exceptions\ValidationException;
-use Ramsey\Uuid\Uuid;
+use Bluehost\StripePaymentsAPI\Security\Uuid;
 
 /**
  * Base model with schema-driven sanitization/validation.
@@ -359,19 +359,11 @@ abstract class ModelAbstract
                 return $value;
 
             case 'url':
-                // Only http(s) URLs are accepted: FILTER_VALIDATE_URL alone lets
-                // javascript:, data:, file: and ftp: through, which Stripe would
-                // then use as redirect targets or the middleware as callbacks.
                 $filtered = filter_var((string) $value, FILTER_VALIDATE_URL);
-                $scheme = $filtered !== false ? strtolower((string) parse_url($filtered, PHP_URL_SCHEME)) : '';
-                if (! in_array($scheme, ['http', 'https'], true)) {
-                    if (! $sanitizeOnly) {
-                        throw new ValidationException(sprintf('Please enter a valid http(s) URL for %s', $label));
-                    }
-                    // Drop the value rather than pass an unsafe URL through.
-                    return null;
+                if ($filtered === false && ! $sanitizeOnly) {
+                    throw new ValidationException(sprintf('Please enter a valid URL for %s', $label));
                 }
-                return $filtered;
+                return $filtered !== false ? $filtered : $value;
 
             case 'country':
                 $normalized = strtoupper((string) $value);

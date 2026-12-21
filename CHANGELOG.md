@@ -1,11 +1,9 @@
 # Changelog
 
 ## 1.3.0 - 2026-12-18
-- New: the configured brand is checked against the middleware's `GET brands` list (always queried on `Config::DEFAULT_PRODUCTION_URI`, cached in the store for 30 days). An unsupported brand throws `BrandNotSupportedException` from `StripeClient::request()` before any API call. If the brands list can't be fetched, requests are let through and the failure is cached for 1 hour.
-- New: `StripeClient::getSupportedBrands()`, `isBrandSupported()`, `assertBrandSupported()`, `clearSupportedBrandsCache()`, `clearSharedSupportedBrandsCache()`.
-- Brand check details: it reads the cache before every request, so long-lived clients re-check once the 30-day (or 1-hour failure) TTL expires. Only a JSON object of `{"<slug>": {...}}` entries counts as a brand list; any other 200 answer is treated as a failed lookup. Without an injected store the list is cached process-wide and shared by all clients. The lookup timeout is capped at 3 seconds (`SUPPORTED_BRANDS_TIMEOUT`). Injecting a `$transport` without a `$brandsTransport` skips the check, so injected transports only ever see API requests.
-- Fix: `'url'` validation now only accepts `http`/`https` URLs. `javascript:`, `file:`, `ftp:`, `data:` and malformed values throw `ValidationException`; in `SANITIZE_ONLY` mode they are dropped instead of passed through. Applies to `success_url`, `cancel_url`, `return_url`, payment link redirect URLs and the `Account` URL fields.
-- Fix: `'uuid'` validation used a non-existent `Security\Uuid` class and would fatal; it now uses `Ramsey\Uuid\Uuid`.
+- New: opt-in brand check (`Config` `checkBrand: true`, off by default). Before each request the configured brand is checked against `GET brands` on the client's own middleware; an unsupported brand throws `BrandNotSupportedException` before any API call. Best-effort: when the list can't be fetched or is malformed, requests go through (the middleware stays authoritative).
+- New: `Brands\BrandRegistry` (`getSupportedBrands()`, `isSupported()`, `assertSupported()`, `clearCache()`), exposed as `StripeClient::getBrandRegistry()`. The list is cached for 24 hours per base URI (1 hour after a failed lookup); the lookup timeout is capped at 3 seconds.
+- With `checkBrand` on, `StripeClient` requires a persistent `StoreInterface` and rejects an `InMemoryStore`.
 
 ## 1.2.0 - 2026-12-07
 - New: Account::reconnect for updating an existing Connect origin.

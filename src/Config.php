@@ -24,6 +24,7 @@ final class Config
     private int $timeout;
     private bool $verifySsl;
     private bool $allowInsecureHttp;
+    private bool $checkBrand;
 
     /**
      * @param string               $baseUri           Middleware base URL including `/api`.
@@ -37,6 +38,10 @@ final class Config
      *                                                development. When false (default), a non-`https://` $baseUri
      *                                                is rejected so the bearer token/secrets are never sent
      *                                                in cleartext by accident.
+     * @param bool                 $checkBrand        Check $brand against the middleware's `GET brands` list before
+     *                                                each request (see {@see \Bluehost\StripePaymentsAPI\Brands\BrandRegistry}).
+     *                                                Off by default. When on, the client must be given a persistent
+     *                                                StoreInterface to cache the list in.
      */
     public function __construct(
         string $baseUri = self::DEFAULT_PRODUCTION_URI,
@@ -46,7 +51,8 @@ final class Config
         ?string $userAgent = null,
         int $timeout = 30,
         bool $verifySsl = true,
-        bool $allowInsecureHttp = false
+        bool $allowInsecureHttp = false,
+        bool $checkBrand = false
     ) {
         $baseUri = rtrim($baseUri, '/');
         if ($baseUri === '' || filter_var($baseUri, FILTER_VALIDATE_URL) === false) {
@@ -80,6 +86,7 @@ final class Config
         $this->timeout = $timeout;
         $this->verifySsl = $verifySsl;
         $this->allowInsecureHttp = $allowInsecureHttp;
+        $this->checkBrand = $checkBrand;
     }
 
     public function getBaseUri(): string
@@ -112,6 +119,11 @@ final class Config
         return $this->verifySsl;
     }
 
+    public function shouldCheckBrand(): bool
+    {
+        return $this->checkBrand;
+    }
+
     /**
      * Resolves the current bearer token, if any.
      */
@@ -142,7 +154,8 @@ final class Config
             $this->userAgent,
             $this->timeout,
             $this->verifySsl,
-            $this->allowInsecureHttp
+            $this->allowInsecureHttp,
+            $this->checkBrand
         );
     }
 }
