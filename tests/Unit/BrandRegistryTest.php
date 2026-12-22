@@ -367,6 +367,73 @@ final class BrandRegistryTest extends TestCaseBase
         $this->assertNull($client->getBrandRegistry()->getSupportedBrands());
     }
 
+    /**
+     * Persistent store whose backend is down for the given operation on brands entries
+     * (e.g. a misconfigured Redis server behind a Laravel cache).
+     */
+    private function makeBrokenStore(string $failingOperation, \Throwable $error): StoreInterface
+    {
+        return new class ($failingOperation, $error) implements StoreInterface {
+            private string $failingOperation;
+            private \Throwable $error;
+
+            public function __construct(string $failingOperation, \Throwable $error)
+            {
+                $this->failingOperation = $failingOperation;
+                $this->error = $error;
+            }
+
+            public function get(string $key)
+            {
+                $this->maybeFail('get', $key);
+                return null;
+            }
+
+            public function set(string $key, $value, int $ttl = 0): void
+            {
+                $this->maybeFail('set', $key);
+            }
+
+            public function delete(string $key): void
+            {
+            }
+
+            private function maybeFail(string $operation, string $key): void
+            {
+                if ($operation === $this->failingOperation && strpos($key, 'brands.supported.') === 0) {
+                    throw $this->error;
+                }
+            }
+        };
+    }
+
+    /**
+     * @return array<string, array{string, \Throwable, int}>
+     */
+    public static function brokenStoreProvider(): array
+    {
+        return [
+            // No lookup when the cache can't be read: it would be repeated on every request.
+            'read throws an exception' => ['get', new \RuntimeException('Redis is down'), 0],
+            'read throws an error' => ['get', new \Error('Class "Redis" not found'), 0],
+            'write throws an exception' => ['set', new \RuntimeException('Redis is down'), 1],
+        ];
+    }
+
+    /**
+     * @dataProvider brokenStoreProvider
+     */
+    public function testStoreFailureLetsRequestsThrough(string $operation, \Throwable $error, int $lookups): void
+    {
+        $client = $this->makeBrandClient($this->makeBrokenStore($operation, $error), self::config('acme'));
+
+        Customer::create(['email' => 'jane@example.com']);
+
+        $this->assertCount(1, $this->apiRequests());
+        $this->assertCount($lookups, $this->brandRequests());
+        $this->assertNull($client->getBrandRegistry()->getSupportedBrands());
+    }
+
     public function testBrandWithEmptyObjectDetailsIsAccepted(): void
     {
         $this->brandsBody = '{"bluehost":{},"hostgator":{"name":"HostGator"}}';

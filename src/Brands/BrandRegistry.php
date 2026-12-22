@@ -17,8 +17,8 @@ use Bluehost\StripePaymentsAPI\Store\StoreInterface;
  * transport) the client talks to, so staging and local middlewares are checked
  * against their own brand sets.
  *
- * Best-effort: when the list can't be fetched or the answer is malformed, every
- * brand is treated as supported (fail-open). The middleware stays the
+ * Best-effort: when the list can't be fetched, the answer is malformed or the
+ * store fails, every brand is treated as supported (fail-open). The middleware stays the
  * authoritative validator; this check only lets the client fail fast, before a
  * request, on a brand the middleware is known not to have.
  */
@@ -71,20 +71,26 @@ final class BrandRegistry
      */
     public function getSupportedBrands(): ?array
     {
-        $cached = $this->store->get($this->cacheKey());
-        if (is_array($cached) && array_key_exists('available', $cached)) {
-            return $cached['available'] ? (array) ($cached['brands'] ?? []) : null;
+        try {
+            $cached = $this->store->get($this->cacheKey());
+            if (is_array($cached) && array_key_exists('available', $cached)) {
+                return $cached['available'] ? (array) ($cached['brands'] ?? []) : null;
+            }
+
+            $brands = $this->fetch();
+
+            $this->store->set(
+                $this->cacheKey(),
+                ['available' => $brands !== null, 'brands' => $brands ?? []],
+                $brands !== null ? self::TTL : self::FAILURE_TTL
+            );
+
+            return $brands;
+        } catch (\Throwable $e) {
+            // A StoreInterface may throw (e.g. a Laravel cache on a misconfigured Redis, which can
+            // also raise an \Error): a cache problem must not block a payment, so skip the check.
+            return null;
         }
-
-        $brands = $this->fetch();
-
-        $this->store->set(
-            $this->cacheKey(),
-            ['available' => $brands !== null, 'brands' => $brands ?? []],
-            $brands !== null ? self::TTL : self::FAILURE_TTL
-        );
-
-        return $brands;
     }
 
     /**
