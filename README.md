@@ -96,6 +96,32 @@ $session = CheckoutSession::read('cs_test_123', ['subscription']);
 $subscription = Subscription::read('sub_123', ['items.data.price']);
 ```
 
+## Brand check
+
+An optional, best-effort check that the configured `brand` is registered on the middleware, so a misconfigured brand fails fast on the client instead of on every API call. It is off by default; turn it on with `checkBrand: true` and give the client a persistent store:
+
+```php
+use Bluehost\StripePaymentsAPI\Exceptions\BrandNotSupportedException;
+
+$client = new StripeClient(
+    new Config(baseUri: $uri, environment: 'live', brand: 'bluehost', checkBrand: true),
+    null,
+    $myPersistentStore // e.g. backed by WordPress transients
+);
+
+try {
+    $customer = Customer::create(['email' => 'jane@example.com']);
+} catch (BrandNotSupportedException $e) {
+    // $e->getBrand(), $e->getSupportedBrands(), $e->getType() === 'brand_not_supported'
+}
+```
+
+- **Which middleware:** `GET brands` goes to the same `baseUri`, through the same transport, as every other call, so staging and local middlewares are checked against their own brand sets. No bearer token is sent.
+- **Store:** required when the check is on; the constructor throws otherwise. An `InMemoryStore` is rejected too: it only lasts one PHP request, so every request would pay for a lookup.
+- **Caching:** the list is cached for 24 hours (`BrandRegistry::TTL`), one entry per `baseUri`. Every request reads the cache and a new lookup happens only once the entry expires. The lookup waits at most 3 seconds (`BrandRegistry::TIMEOUT`, or the configured timeout if lower).
+- **Best-effort:** if the list can't be fetched, or the answer isn't a JSON object of `{"<slug>": {...}}` entries, every brand is treated as supported and the failure is cached for 1 hour (`BrandRegistry::FAILURE_TTL`). That includes a middleware that answers `GET brands` with 401/403: the check then never blocks anything. If the store throws while the list is read or saved, the check is skipped. The middleware stays the authoritative validator.
+- **New brands:** register a brand on the middleware **before** shipping config that uses it. A client that cached the list before the brand was added rejects it until the entry expires (up to 24 hours). `$client->getBrandRegistry()->clearCache()` forces a new lookup.
+
 ## Intent retries and confirmation
 
 Intent create/update/confirm accept request options as the last argument. `cancel($id, $options = [])`

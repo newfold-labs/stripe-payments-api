@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Bluehost\StripePaymentsAPI\Client;
 
+use Bluehost\StripePaymentsAPI\Brands\BrandRegistry;
 use Bluehost\StripePaymentsAPI\Config;
 use Bluehost\StripePaymentsAPI\Exceptions\ApiException;
+use Bluehost\StripePaymentsAPI\Exceptions\BrandNotSupportedException;
 use Bluehost\StripePaymentsAPI\Exceptions\ProcessorException;
 use Bluehost\StripePaymentsAPI\Http\GuzzleTransport;
 use Bluehost\StripePaymentsAPI\Http\TransportInterface;
@@ -32,17 +34,36 @@ final class StripeClient
     private Config $config;
     private TransportInterface $transport;
     private StoreInterface $store;
+    private ?BrandRegistry $brands = null;
     private string $log = '';
     private ?\Exception $lastError = null;
 
+    /**
+     * @param StoreInterface|null $store Store for signatures and the account token, and for the brands
+     *                                   list when Config::shouldCheckBrand() is on. Required (and must
+     *                                   be persistent, not an InMemoryStore) in that case.
+     *
+     * @throws \InvalidArgumentException When the brand check is on and no persistent store is given.
+     */
     public function __construct(
         Config $config,
         ?TransportInterface $transport = null,
         ?StoreInterface $store = null
     ) {
+        if ($config->shouldCheckBrand() && $store === null) {
+            throw new \InvalidArgumentException(
+                'Config checkBrand requires a persistent StoreInterface as the StripeClient store.'
+            );
+        }
+
         $this->config = $config;
         $this->store = $store ?? new InMemoryStore();
         $this->transport = $transport ?? new GuzzleTransport($config);
+
+        if ($config->shouldCheckBrand()) {
+            $this->brands = new BrandRegistry($config, $this->transport, $this->store);
+        }
+
         self::setDefault($this);
     }
 
@@ -175,6 +196,14 @@ final class StripeClient
         );
     }
 
+    /**
+     * The brand check, or null when Config::shouldCheckBrand() is off.
+     */
+    public function getBrandRegistry(): ?BrandRegistry
+    {
+        return $this->brands;
+    }
+
     public function formatEndpoint(string $endpoint): string
     {
         $placeholders = $this->getEndpointPlaceholders();
@@ -211,6 +240,7 @@ final class StripeClient
      *
      * @throws ApiException
      * @throws ProcessorException
+     * @throws BrandNotSupportedException
      */
     public function request(string $method, string $endpoint, array $payload = [], array $args = [])
     {
@@ -240,6 +270,12 @@ final class StripeClient
      */
     private function processRequest(string $method, string $endpoint, array $payload, array $args)
     {
+        // Checked on every request: a cache read, with a new lookup only once the
+        // cached list expires, so long-lived clients see expiry too.
+        if ($this->brands !== null) {
+            $this->brands->assertSupported($this->config->getBrand());
+        }
+
         $endpoint = $this->formatEndpoint($endpoint);
 
         if ($this->hasUnsolvedPlaceholders($endpoint)) {
